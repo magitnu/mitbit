@@ -143,6 +143,7 @@
   .man-head { display: flex; justify-content: space-between; margin-bottom: 32px; color: var(--mid); }
   .panel h2 { margin: 28px 0 4px; font-size: inherit; font-weight: 500; }
   .panel p, .panel ul { margin-left: 4ch; list-style: none; }
+  .panel p + p { margin-top: 10px; }
   .panel li { display: flex; align-items: baseline; }
   .panel li i { flex: 1; margin: 0 .8ch; border-bottom: 1px dotted var(--mid); }
   .panel kbd { font: inherit; color: var(--accent); }
@@ -199,11 +200,11 @@
         <li>Alles zurück<i></i><kbd>Esc</kbd></li>
       </ul>
 
-      <h2>FEHLER</h2>
-      <p>Rechtsklick: Kontextmenü nicht gefunden.</p>
-
-      <h2>SIEHE AUCH</h2>
-      <p>mitbit, einfach tippen.</p>
+      <h2>BESCHREIBUNG</h2>
+      <p>Ein Bit ist die kleinste Einheit in der digitalen Welt. Es kennt nur zwei Zustände,
+         0 oder 1, wie ein Lichtschalter, der entweder aus oder an ist.</p>
+      <p>Viele Bits hintereinander verkettet ergeben Texte, Bilder und ganze Webseiten. Jedes digitale Projekt
+         wird somit mit Bit umgesetzt, und genau daher kommt der Name: mit Bit.</p>
 
       <button class="close" id="panelClose" type="button">(END) q zum Schliessen</button>
     </div>
@@ -214,13 +215,13 @@
   'use strict';
 
   const CELL_W = 22, CELL_H = 26;
-  const FIELD_RADIUS = 160, FIELD_PUSH = 28;
+  const FIELD_RADIUS = 160;  // Reichweite des Zeigers
+  const FIELD_CORE = 28;     // innerhalb davon weichen die Bits aus
+  const FIELD_PUSH = 16;     // wie stark sie ganz innen ausweichen
+  const FIELD_PULL = 15;     // aussen ziehen sie nach innen
+  const FIELD_SWIRL = 6;     // und drehen sich dabei
   const RIPPLE = { speed: 600, band: 40, life: 1.6, max: 8 };
   const DENSITY = { min: 0.55, max: 1.8, step: 0.08 };
-  const GOLDEN = 0.382;
-  const CURSOR_FEATHER = 44; // Breite des weichen Rands in px
-  const SHADOW_SHIFT = 20000;
-  const CURSOR_BOX = { cols: 11, rows: 5 }; // Grösse des freien Felds um den Zeiger, in Zellen
   const SECRET = 'mitbit';
   const HUE_KEY = 'mitbit-hue';
   const UI = '.egg-btn, .hue-row, .panel-bg';
@@ -361,17 +362,26 @@
     if (fx.ripples.length > RIPPLE.max) fx.ripples.shift();
   }
 
-  function pointerForce(bit, cx, cy, hold) {
+  function pointerForce(bit, cx, cy, hold, now) {
     const dx = cx - pointer.x, dy = cy - pointer.y;
     const d2 = dx * dx + dy * dy;
     if (d2 >= FIELD_RADIUS * FIELD_RADIUS) return;
     const d = Math.sqrt(d2) || 1;
+    const ux = dx / d, uy = dy / d;
     const f = 1 - d / FIELD_RADIUS, ff = f * f;
-    const dir = 1 - 2 * hold; // 1 stösst ab, bei langem Halten zieht es an
-    force.x = (dx / d) * FIELD_PUSH * ff * dir + pointer.vx * 0.2 * ff;
-    force.y = (dy / d) * FIELD_PUSH * ff * dir + pointer.vy * 0.2 * ff;
+
+    // innen ein Loch, das beim Halten schrumpft, aussen ein leichter Sog nach innen
+    const core = Math.max(0, 1 - d / (FIELD_CORE * (1 - hold * 0.5)));
+    const radial = FIELD_PUSH * core - FIELD_PULL * f * (1 + hold);
+
+    // Drehung: immer in dieselbe Richtung, mit zwei Armen, die langsam umlaufen
+    const arm = 0.65 + 0.35 * Math.sin(Math.atan2(dy, dx) * 2 - now * 0.0015);
+    const swirl = FIELD_SWIRL * ff * arm;
+
+    force.x = ux * radial - uy * swirl;
+    force.y = uy * radial + ux * swirl;
     force.boost = ff;
-    if (ff > 0.55 && Math.random() < 0.05) flip(bit);
+    if (ff > 0.55 && Math.random() < 0.015) flip(bit);
   }
 
   function rippleForce(bit, cx, cy) {
@@ -414,7 +424,7 @@
     for (const b of grid.bits) {
       const cx = b.x + cellW / 2, cy = b.y + cellH / 2;
       force.x = force.y = force.boost = 0;
-      if (pointer.active) pointerForce(b, cx, cy, hold);
+      if (pointer.active) pointerForce(b, cx, cy, hold, now);
       rippleForce(b, cx, cy);
       const lit = maskLevel(b);
 
@@ -422,8 +432,8 @@
       b.phase += 0.008;
       const tx = force.x * calm + Math.sin(b.phase + b.r * 0.3) * 0.5;
       const ty = force.y * calm + Math.cos(b.phase * 0.8 + b.c * 0.2) * 0.5;
-      b.offX += (tx - b.offX) * 0.18;
-      b.offY += (ty - b.offY) * 0.18;
+      b.offX += (tx - b.offX) * 0.1;
+      b.offY += (ty - b.offY) * 0.1;
 
       const a = 0.2 + fx.freeze * 0.2 + lit * 0.6 + force.boost * 0.55 + b.flash * 0.2;
       b.flash *= 0.9;
@@ -460,42 +470,13 @@
     }
   }
 
-  /*
-    Rechts unterhalb des Zeigers bleibt ein schwarzes Feld ohne Bits, das nach aussen ausläuft. Die
-    Konsolenzeile sitzt im goldenen Schnitt oben links, direkt am Zeiger.
-  */
-  function cursorBox() {
-    const w = CURSOR_BOX.cols * grid.cellW;
-    const h = CURSOR_BOX.rows * grid.cellH;
-    // der Zeiger sitzt im goldenen Schnitt, also bei 38 % von links und von oben
-    return { x: pointer.x - w * GOLDEN, y: pointer.y - h * GOLDEN, w, h };
-  }
-
-  function drawCursor(now) {
+  // Der Zeiger ist ein Punkt in der Akzentfarbe, genau wie der Punkt im Logo
+  function drawCursor() {
     if (!cursor.visible) return;
-    const { cellW, cellH } = grid;
-    const box = cursorBox();
-
-    // Feld mit weichem Rand ausradieren: nur der Schatten eines Rechtecks ausserhalb
-    // des Bildes wird gezeichnet, der Verlauf nach aussen kommt vom Weichzeichner.
-    const inset = CURSOR_FEATHER / 2;
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.shadowColor = '#000';
-    ctx.shadowBlur = CURSOR_FEATHER * view.dpr;
-    ctx.shadowOffsetX = SHADOW_SHIFT;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(box.x + inset - SHADOW_SHIFT / view.dpr, box.y + inset, box.w - inset * 2, box.h - inset * 2);
-    ctx.restore();
-
-    cctx.fillStyle = hsla(color.hue, Math.min(100, color.sat + 20), color.light + 8);
-    cctx.fillText('>', pointer.x, pointer.y);
-
-    const idle = now - pointer.movedAt;
-    if (idle > 450 && Math.floor(now / 530) % 2) return; // blinkt, sobald die Maus ruht
-    const x = pointer.x + cellW * 0.45;
-    if (pointer.down) cctx.fillRect(x, pointer.y - cellH * 0.35, cellW * 0.6, cellH * 0.7); // gedrückt: voller Block
-    else cctx.fillRect(x, pointer.y + cellH * 0.2, cellW * 0.6, 3);                         // sonst Unterstrich
+    cctx.fillStyle = hsla(color.hue, color.sat, color.light);
+    cctx.beginPath();
+    cctx.arc(pointer.x, pointer.y, pointer.down ? 5 : 4, 0, TAU);
+    cctx.fill();
   }
 
   function frame(now) {
