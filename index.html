@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="mitbit.ch, woraus Digitales gemacht ist">
+<title>mitbit.ch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #000;
+    --fg: #f2ede4;
+    --dim: #26221e;
+    --mid: #6a6159;
+    --accent: hsl(121 35% 70%); /* wird per JS gesetzt */
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--mono);
+    touch-action: none;
+  }
+  ::selection { background: var(--accent); color: #000; }
+
+  /* Der echte Mauszeiger verschwindet erst, wenn das Skript läuft. */
+  @media (hover: hover) and (pointer: fine) {
+    html.bit-cursor { cursor: none; }
+  }
+
+  #bits, #cursorLayer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+  /* eigene Ebene, damit die Konsole auch über dem Logo sichtbar bleibt */
+  #cursorLayer { z-index: 30; pointer-events: none; }
+
+  .vignette {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, .8) 100%);
+  }
+
+  /* Logo */
+  .logo {
+    position: fixed; top: 50%; left: 72px; z-index: 10;
+    transform: translateY(-50%);
+  }
+  .logo, .logo * {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  #bits, .vignette, .egg-btn { user-select: none; -webkit-user-select: none; }
+  .logo h1 {
+    font-size: clamp(64px, 10vw, 152px);
+    font-weight: 500;
+    line-height: .95;
+    letter-spacing: -.04em;
+  }
+  .logo h1 span { color: var(--accent); }
+  .logo p {
+    margin: 32px 0 0 8px;
+    font-size: clamp(22px, 2.25vw, 31px);
+    font-weight: 500;
+    letter-spacing: -.02em;
+  }
+
+  /* Farbregler */
+  .hue-row {
+    position: fixed; left: 28px; bottom: 28px; z-index: 20;
+    display: flex; align-items: center; gap: 12px;
+    font-size: 12px; color: var(--mid);
+  }
+  .hue-row[hidden] { display: none; }
+  .hue-row output { min-width: 4ch; }
+  .hue-row input {
+    -webkit-appearance: none; appearance: none;
+    width: 180px; height: 4px;
+    background: linear-gradient(90deg,
+      hsl(0 35% 70%), hsl(60 35% 70%), hsl(120 35% 70%), hsl(180 35% 70%),
+      hsl(240 35% 70%), hsl(300 35% 70%), hsl(360 35% 70%));
+    outline: none; cursor: pointer;
+  }
+  /* Der Regler hat die Form eines Konsolen Blocks */
+  .hue-row input::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 9px; height: 18px; border: 0; border-radius: 0;
+    background: var(--accent);
+  }
+  .hue-row input::-moz-range-thumb {
+    width: 9px; height: 18px; border: 0; border-radius: 0;
+    background: var(--accent);
+  }
+
+  /* Knopf unten rechts */
+  .egg-btn {
+    position: fixed; right: 28px; bottom: 28px; z-index: 20;
+    padding: 4px 8px;
+    background: none; border: 0;
+    font: inherit; font-size: 12px; color: var(--mid);
+    cursor: pointer;
+  }
+  .egg-btn:hover, .egg-btn:focus-visible { background: var(--accent); color: #000; outline: none; }
+
+  /* Rückmeldung oben links, wie eine Eingabezeile */
+  .toast {
+    position: fixed; top: 24px; left: 28px; z-index: 40;
+    font-size: 13px; color: var(--accent);
+    opacity: 0; pointer-events: none;
+    transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+  .toast::before { content: '> '; color: var(--mid); }
+  .toast::after { content: '\2588'; margin-left: .3em; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Anleitung im Stil einer Manpage */
+  .panel-bg {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, .6);
+    cursor: default;
+    opacity: 0; visibility: hidden;
+    transition: opacity .2s, visibility 0s .2s;
+  }
+  .panel-bg.open { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+  .panel {
+    position: absolute; top: 0; right: 0; bottom: 0;
+    width: min(560px, 100%);
+    padding: 36px 40px;
+    overflow-y: auto;
+    background: #000;
+    border-left: 1px solid var(--mid);
+    font-size: 13px; line-height: 1.8;
+    transform: translateX(24px);
+    transition: transform .25s;
+  }
+  .panel-bg.open .panel { transform: none; }
+
+  .man-head { display: flex; justify-content: space-between; margin-bottom: 32px; color: var(--mid); }
+  .panel h2 { margin: 28px 0 4px; font-size: inherit; font-weight: 500; }
+  .panel p, .panel ul { margin-left: 4ch; list-style: none; }
+  .panel li { display: flex; align-items: baseline; }
+  .panel li i { flex: 1; margin: 0 .8ch; border-bottom: 1px dotted var(--mid); }
+  .panel kbd { font: inherit; color: var(--accent); }
+  .panel .close {
+    margin-top: 40px; padding: 2px 8px;
+    background: var(--fg); color: #000;
+    border: 0; font: inherit; cursor: pointer;
+  }
+  .panel .close:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  @media (max-width: 760px) {
+    .logo { left: 28px; right: 28px; }
+    .logo h1 { font-size: clamp(56px, 14vw, 100px); }
+    .hue-row input { width: 130px; }
+    .panel { padding: 28px; }
+  }
+</style>
+</head>
+<body>
+  <canvas id="bits"></canvas>
+  <canvas id="cursorLayer"></canvas>
+  <div class="vignette"></div>
+
+  <header class="logo" id="logo">
+    <h1>mitbit<span>.</span>ch</h1>
+    <p>woraus Digitales gemacht ist</p>
+  </header>
+
+  <div class="hue-row" id="hueRow" hidden>
+    <label for="hue">Bit</label>
+    <input type="range" id="hue" min="0" max="360" step="1" value="121">
+    <output id="hueOut">121°</output>
+  </div>
+
+  <button class="egg-btn" id="eggBtn" type="button" aria-label="Versteckte Spielereien anzeigen">$ man mitbit</button>
+  <div class="toast" id="toast" role="status"></div>
+
+  <div class="panel-bg" id="panelBg" role="dialog" aria-modal="true" aria-label="Versteckte Spielereien">
+    <div class="panel">
+      <div class="man-head"><span>MITBIT(1)</span><span>Versteckte Spielereien</span><span>MITBIT(1)</span></div>
+
+      <h2>NAME</h2>
+      <p>mitbit, woraus Digitales gemacht ist</p>
+
+      <h2>BEDIENUNG</h2>
+      <ul>
+        <li>Welle, Bit umdrehen<i></i><kbd>Klick</kbd></li>
+        <li>Bits anziehen<i></i><kbd>Maus halten</kbd></li>
+        <li>Bitdichte<i></i><kbd>Mausrad</kbd></li>
+        <li>Raster einfrieren<i></i><kbd>Leertaste</kbd></li>
+        <li>Regen<i></i><kbd>M</kbd></li>
+        <li>mitbit enthüllen<i></i><kbd>T</kbd></li>
+        <li>Farbregler<i></i><kbd>C</kbd></li>
+        <li>Alles zurück<i></i><kbd>Esc</kbd></li>
+      </ul>
+
+      <h2>FEHLER</h2>
+      <p>Rechtsklick: Kontextmenü nicht gefunden.</p>
+
+      <h2>SIEHE AUCH</h2>
+      <p>mitbit, einfach tippen.</p>
+
+      <button class="close" id="panelClose" type="button">(END) q zum Schliessen</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  const CELL_W = 22, CELL_H = 26;
+  const FIELD_RADIUS = 160, FIELD_PUSH = 28;
+  const RIPPLE = { speed: 600, band: 40, life: 1.6, max: 8 };
+  const DENSITY = { min: 0.55, max: 1.8, step: 0.08 };
+  const GOLDEN = 0.382;
+  const CURSOR_FEATHER = 44; // Breite des weichen Rands in px
+  const SHADOW_SHIFT = 20000;
+  const CURSOR_BOX = { cols: 11, rows: 5 }; // Grösse des freien Felds um den Zeiger, in Zellen
+  const SECRET = 'mitbit';
+  const HUE_KEY = 'mitbit-hue';
+  const UI = '.egg-btn, .hue-row, .panel-bg';
+  const TAU = Math.PI * 2;
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('bits');
+  const ctx = canvas.getContext('2d');
+  const cursorCanvas = $('cursorLayer');
+  const cctx = cursorCanvas.getContext('2d');
+  const toastEl = $('toast');
+  const hueRow = $('hueRow');
+  const hueInput = $('hue');
+  const hueOut = $('hueOut');
+  const panelBg = $('panelBg');
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const randomBit = () => (Math.random() < 0.5 ? '0' : '1');
+  const hsla = (h, s, l, a = 1) => `hsla(${h}, ${s}%, ${l}%, ${a})`;
+  const flip = (bit) => { bit.char = bit.char === '0' ? '1' : '0'; bit.flash = 1; };
+
+  // Zustand
+
+  const view = { w: 0, h: 0, dpr: Math.min(window.devicePixelRatio || 1, 2) };
+  const grid = { cols: 0, rows: 0, cellW: CELL_W, cellH: CELL_H, bits: [] };
+  const color = { hue: 121, sat: 35, light: 70 };
+  const fx = { density: 1, rain: false, drops: [], freeze: 0, ripples: [], mask: null, maskT: 0 };
+  const pointer = { x: 0, y: 0, vx: 0, vy: 0, type: 'mouse', active: false, overUi: false, down: false, downAt: 0, movedAt: 0 };
+  const cursor = { visible: false };
+  const force = { x: 0, y: 0, boost: 0 }; // wird pro Bit wiederverwendet
+
+  // Farbe
+
+  function setHue(hue) {
+    color.hue = hue;
+    hueInput.value = hue;
+    hueOut.textContent = hue + '°';
+    document.documentElement.style.setProperty('--accent', hsla(color.hue, color.sat, color.light));
+  }
+
+  function loadHue() {
+    try {
+      const v = parseInt(localStorage.getItem(HUE_KEY), 10);
+      return Number.isNaN(v) ? null : v;
+    } catch { return null; }
+  }
+
+  hueInput.addEventListener('input', () => {
+    setHue(+hueInput.value);
+    try { localStorage.setItem(HUE_KEY, color.hue); } catch {}
+  });
+
+  // Meldungen
+
+  let toastTimer;
+  function toast(msg, ms = 1500) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+  }
+
+  // Raster
+
+  function bitAt(c, r) {
+    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return null;
+    return grid.bits[r * grid.cols + c];
+  }
+
+  function buildGrid() {
+    const cw = CELL_W / fx.density, ch = CELL_H / fx.density;
+    grid.cellW = cw;
+    grid.cellH = ch;
+    grid.cols = Math.ceil(view.w / cw) + 2;
+    grid.rows = Math.ceil(view.h / ch) + 2;
+    grid.bits = [];
+    for (let r = 0; r < grid.rows; r++) {
+      for (let c = 0; c < grid.cols; c++) {
+        grid.bits.push({ c, r, x: c * cw, y: r * ch, char: randomBit(), offX: 0, offY: 0, flash: 0, phase: Math.random() * TAU });
+      }
+    }
+  }
+
+  function resize() {
+    view.w = window.innerWidth;
+    view.h = window.innerHeight;
+    canvas.width = view.w * view.dpr;
+    canvas.height = view.h * view.dpr;
+    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    cursorCanvas.width = canvas.width;
+    cursorCanvas.height = canvas.height;
+    cctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    buildGrid();
+    buildRain();
+    fx.mask = null;
+    fx.maskT = 0;
+  }
+
+  // Effekte
+
+  function makeDrop(y) {
+    return { y, speed: 0.15 + Math.random() * 0.5, len: 10 + Math.floor(Math.random() * 18) };
+  }
+
+  function buildRain() {
+    fx.drops = Array.from({ length: grid.cols }, () => makeDrop(Math.random() * grid.rows));
+  }
+
+  function buildMask() {
+    const { cols, rows } = grid;
+    const off = document.createElement('canvas');
+    off.width = cols;
+    off.height = rows;
+    const g = off.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, cols, rows);
+    g.fillStyle = '#fff';
+    g.font = `700 ${Math.max(6, Math.floor(rows * 0.38))}px sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('MITBIT', cols / 2, rows / 2);
+    const px = g.getImageData(0, 0, cols, rows).data;
+    const cells = new Uint8Array(cols * rows);
+    for (let i = 0; i < cells.length; i++) cells[i] = px[i * 4] > 128 ? 1 : 0;
+    fx.mask = { cols, cells };
+    fx.maskT = 1;
+  }
+
+  function maskLevel(bit) {
+    if (!fx.mask || fx.maskT < 0.02) return 0;
+    if (!fx.mask.cells[bit.r * fx.mask.cols + bit.c]) return 0;
+    bit.char = (bit.c + bit.r) & 1 ? '1' : '0';
+    return fx.maskT;
+  }
+
+  function addRipple(x, y) {
+    fx.ripples.push({ x, y, born: performance.now(), age: 0 });
+    if (fx.ripples.length > RIPPLE.max) fx.ripples.shift();
+  }
+
+  function pointerForce(bit, cx, cy, hold) {
+    const dx = cx - pointer.x, dy = cy - pointer.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= FIELD_RADIUS * FIELD_RADIUS) return;
+    const d = Math.sqrt(d2) || 1;
+    const f = 1 - d / FIELD_RADIUS, ff = f * f;
+    const dir = 1 - 2 * hold; // 1 stösst ab, bei langem Halten zieht es an
+    force.x = (dx / d) * FIELD_PUSH * ff * dir + pointer.vx * 0.2 * ff;
+    force.y = (dy / d) * FIELD_PUSH * ff * dir + pointer.vy * 0.2 * ff;
+    force.boost = ff;
+    if (ff > 0.55 && Math.random() < 0.05) flip(bit);
+  }
+
+  function rippleForce(bit, cx, cy) {
+    let strongest = 0;
+    for (const rp of fx.ripples) {
+      const dx = cx - rp.x, dy = cy - rp.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const gap = Math.abs(d - rp.age * RIPPLE.speed);
+      if (gap >= RIPPLE.band) continue;
+      const s = (1 - gap / RIPPLE.band) * (1 - rp.age / RIPPLE.life);
+      strongest = Math.max(strongest, s);
+      if (d > 0) { force.x += (dx / d) * 18 * s; force.y += (dy / d) * 18 * s; }
+      if (s > 0.5 && Math.random() < 0.12) flip(bit);
+    }
+    force.boost = Math.max(force.boost, strongest);
+  }
+
+  // Zeichnen
+
+  function bitFill(a, lit, boost) {
+    const { hue, sat, light } = color;
+    if (lit > 0.05) return hsla(hue, sat, Math.min(90, light + 10), Math.min(1, a + lit * 0.3));
+    if (boost > 0.02) {
+      const k = Math.min(1, boost * 1.4);
+      return hsla(hue, sat + k * 10, light + k * 15, a);
+    }
+    return hsla(hue, Math.max(8, sat - 15), light - 10, a);
+  }
+
+  function drawBits(now) {
+    const { cellW, cellH } = grid;
+    const hold = pointer.down ? Math.min(1, (now - pointer.downAt) / 350) : 0;
+
+    // now kommt vom Frame und kann knapp vor dem Klick liegen, darum nie unter 0
+    for (const rp of fx.ripples) rp.age = Math.max(0, (now - rp.born) / 1000);
+    fx.ripples = fx.ripples.filter((rp) => rp.age < RIPPLE.life);
+    fx.freeze *= 0.97;
+    fx.maskT *= 0.994;
+
+    for (const b of grid.bits) {
+      const cx = b.x + cellW / 2, cy = b.y + cellH / 2;
+      force.x = force.y = force.boost = 0;
+      if (pointer.active) pointerForce(b, cx, cy, hold);
+      rippleForce(b, cx, cy);
+      const lit = maskLevel(b);
+
+      const calm = 1 - fx.freeze;
+      b.phase += 0.008;
+      const tx = force.x * calm + Math.sin(b.phase + b.r * 0.3) * 0.5;
+      const ty = force.y * calm + Math.cos(b.phase * 0.8 + b.c * 0.2) * 0.5;
+      b.offX += (tx - b.offX) * 0.18;
+      b.offY += (ty - b.offY) * 0.18;
+
+      const a = 0.2 + fx.freeze * 0.2 + lit * 0.6 + force.boost * 0.55 + b.flash * 0.2;
+      b.flash *= 0.9;
+
+      ctx.fillStyle = bitFill(a, lit, force.boost);
+      ctx.fillText(b.char, cx + b.offX, cy + b.offY);
+    }
+
+    ctx.lineWidth = 1;
+    for (const rp of fx.ripples) {
+      ctx.strokeStyle = hsla(color.hue, color.sat, color.light, 0.3 * (1 - rp.age / RIPPLE.life));
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.age * RIPPLE.speed, 0, TAU);
+      ctx.stroke();
+    }
+  }
+
+  function drawRain() {
+    const { cellW, cellH, rows } = grid;
+    const { hue, sat, light } = color;
+    for (let c = 0; c < grid.cols; c++) {
+      let drop = fx.drops[c];
+      drop.y += drop.speed;
+      if (drop.y - drop.len > rows) drop = fx.drops[c] = makeDrop(-Math.random() * 20);
+      const head = Math.floor(drop.y);
+      for (let i = 0; i < drop.len; i++) {
+        const y = head - i;
+        if (y < 0 || y >= rows) continue;
+        ctx.fillStyle = i === 0
+          ? hsla(hue, sat, 92, 0.95)
+          : hsla(hue, sat, light, 0.15 + (1 - i / drop.len) * 0.55);
+        ctx.fillText(randomBit(), c * cellW + cellW / 2, y * cellH + cellH / 2);
+      }
+    }
+  }
+
+  /*
+    Rechts unterhalb des Zeigers bleibt ein schwarzes Feld ohne Bits, das nach aussen ausläuft. Die
+    Konsolenzeile sitzt im goldenen Schnitt oben links, direkt am Zeiger.
+  */
+  function cursorBox() {
+    const w = CURSOR_BOX.cols * grid.cellW;
+    const h = CURSOR_BOX.rows * grid.cellH;
+    // der Zeiger sitzt im goldenen Schnitt, also bei 38 % von links und von oben
+    return { x: pointer.x - w * GOLDEN, y: pointer.y - h * GOLDEN, w, h };
+  }
+
+  function drawCursor(now) {
+    if (!cursor.visible) return;
+    const { cellW, cellH } = grid;
+    const box = cursorBox();
+
+    // Feld mit weichem Rand ausradieren: nur der Schatten eines Rechtecks ausserhalb
+    // des Bildes wird gezeichnet, der Verlauf nach aussen kommt vom Weichzeichner.
+    const inset = CURSOR_FEATHER / 2;
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.shadowColor = '#000';
+    ctx.shadowBlur = CURSOR_FEATHER * view.dpr;
+    ctx.shadowOffsetX = SHADOW_SHIFT;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(box.x + inset - SHADOW_SHIFT / view.dpr, box.y + inset, box.w - inset * 2, box.h - inset * 2);
+    ctx.restore();
+
+    cctx.fillStyle = hsla(color.hue, Math.min(100, color.sat + 20), color.light + 8);
+    cctx.fillText('>', pointer.x, pointer.y);
+
+    const idle = now - pointer.movedAt;
+    if (idle > 450 && Math.floor(now / 530) % 2) return; // blinkt, sobald die Maus ruht
+    const x = pointer.x + cellW * 0.45;
+    if (pointer.down) cctx.fillRect(x, pointer.y - cellH * 0.35, cellW * 0.6, cellH * 0.7); // gedrückt: voller Block
+    else cctx.fillRect(x, pointer.y + cellH * 0.2, cellW * 0.6, 3);                         // sonst Unterstrich
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    pointer.vx *= 0.9;
+    pointer.vy *= 0.9;
+
+    ctx.clearRect(0, 0, view.w, view.h);
+    ctx.font = `400 ${Math.max(10, Math.round(15 / fx.density))}px 'JetBrains Mono', monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    cctx.clearRect(0, 0, view.w, view.h);
+    cctx.font = ctx.font;
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+
+    cursor.visible = pointer.active && pointer.type === 'mouse' && !pointer.overUi;
+    if (fx.rain) drawRain(); else drawBits(now);
+    drawCursor(now);
+  }
+
+  // Zeiger
+
+  function trackPointer(e) {
+    pointer.vx = pointer.active ? e.clientX - pointer.x : 0;
+    pointer.vy = pointer.active ? e.clientY - pointer.y : 0;
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+    pointer.type = e.pointerType;
+    pointer.active = true;
+    pointer.overUi = e.target instanceof Element && !!e.target.closest(UI);
+    pointer.movedAt = performance.now();
+  }
+
+  window.addEventListener('pointermove', trackPointer, { passive: true });
+
+  window.addEventListener('pointerdown', (e) => {
+    trackPointer(e);
+    if (pointer.overUi) return;
+    pointer.down = true;
+    pointer.downAt = performance.now();
+    addRipple(e.clientX, e.clientY);
+    const bit = bitAt(Math.floor(e.clientX / grid.cellW), Math.floor(e.clientY / grid.cellH));
+    if (bit) flip(bit); // ein Klick schreibt ein Bit
+  });
+
+  const release = (e) => {
+    pointer.down = false;
+    if (e.pointerType !== 'mouse') pointer.active = false;
+  };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  document.documentElement.addEventListener('pointerleave', () => { pointer.active = false; pointer.down = false; });
+
+  let lastWheel = 0;
+  window.addEventListener('wheel', (e) => {
+    if (panel.isOpen) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - lastWheel < 60) return;
+    lastWheel = now;
+    fx.density = clamp(fx.density + (e.deltaY < 0 ? DENSITY.step : -DENSITY.step), DENSITY.min, DENSITY.max);
+    resize();
+    toast('Dichte × ' + fx.density.toFixed(2));
+  }, { passive: false });
+
+  window.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.logo')) return; // Text soll sich kopieren lassen
+    e.preventDefault();
+    toast('Nope ;)', 1200);
+  });
+
+  // Anleitung
+
+  const panel = {
+    get isOpen() { return panelBg.classList.contains('open'); },
+    open() { panelBg.classList.add('open'); $('panelClose').focus(); },
+    close() { panelBg.classList.remove('open'); eggBtn.blur(); },
+  };
+  const eggBtn = $('eggBtn');
+  eggBtn.addEventListener('click', () => panel.open());
+  $('panelClose').addEventListener('click', () => panel.close());
+  panelBg.addEventListener('click', (e) => { if (e.target === panelBg) panel.close(); });
+
+  // Logo anklicken lässt "mitbit" aus Bits erscheinen, ausser man markiert gerade Text
+  $('logo').addEventListener('click', () => {
+    if (!window.getSelection().toString()) buildMask();
+  });
+
+  // Markieren geht nur im Logo, sonst startet ein Halten auf dem Hintergrund eine Auswahl
+  document.addEventListener('selectstart', (e) => {
+    const el = e.target.parentElement || e.target;
+    if (!el.closest || !el.closest('.logo')) e.preventDefault();
+  });
+
+  // Tastatur
+
+  const shortcuts = {
+    ' ': () => { fx.freeze = 1; toast('freeze'); },
+    m: () => { fx.rain = !fx.rain; buildRain(); toast(fx.rain ? 'regen' : 'regen aus'); },
+    t: () => { buildMask(); toast('mitbit'); },
+    c: () => { hueRow.hidden = !hueRow.hidden; toast(hueRow.hidden ? 'farbregler aus' : 'farbregler'); },
+    escape: () => {
+      fx.rain = false;
+      fx.freeze = 0;
+      fx.density = 1;
+      fx.ripples = [];
+      hueRow.hidden = true;
+      resize();
+      toast('reset');
+    },
+  };
+
+  let typed = '';
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || !e.key) return; // Strg+C bleibt Kopieren
+    const key = e.key.toLowerCase();
+
+    if (panel.isOpen) {
+      if (key === 'escape' || key === 'q') panel.close();
+      return;
+    }
+
+    if (/^[a-z]$/.test(key)) {
+      typed = (typed + key).slice(-SECRET.length);
+      if (typed === SECRET) {
+        typed = '';
+        fx.rain = false; // das m am Anfang hat den Regen eingeschaltet
+        shortcuts.t();
+        return;
+      }
+    }
+
+    if (shortcuts[key]) {
+      e.preventDefault();
+      shortcuts[key]();
+    }
+  });
+
+  // Start
+
+  setHue(loadHue() ?? color.hue);
+  window.addEventListener('resize', resize);
+  document.documentElement.classList.add('bit-cursor');
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
